@@ -1,0 +1,102 @@
+import streamlit as st
+import pandas as pd
+import io
+
+st.set_page_config(page_title="Dashboard Produtos Faturados", layout="wide")
+
+st.title("Dashboard Produtos Faturados")
+st.write("Faça upload de arquivos .xlsx no formato padrão para atualizar os dados do dashboard.")
+
+uploaded_files = st.file_uploader("Anexar novo documento", type=['xlsx'], accept_multiple_files=True)
+
+data = []
+if uploaded_files:
+    for uploaded_file in uploaded_files:
+        excel = pd.ExcelFile(uploaded_file)
+        sheet = excel.sheet_names[0]
+        df = pd.read_excel(uploaded_file, sheet_name=sheet)
+        data.append(df)
+    df = pd.concat(data, ignore_index=True)
+else:
+    st.warning("Nenhum arquivo anexado ainda. Por favor, faça upload para ver o dashboard.")
+    st.stop()
+
+# Padronizar nomes de colunas se necessário
+df.columns = [col.strip() for col in df.columns]
+
+# FILTROS
+with st.sidebar:
+    st.header("Filtros")
+    datas = sorted(df['Data'].dropna().unique())
+    data_sel = st.multiselect("Data", datas, default=datas)
+    regioes = sorted(df['Regiao'].dropna().unique())
+    regiao_sel = st.multiselect("Região", regioes, default=regioes)
+    ufs = sorted(df['UF'].dropna().unique())
+    uf_sel = st.multiselect("UF", ufs, default=ufs)
+    parceiros = sorted(df['Parceiro CNPJ'].dropna().unique())
+    parceiro_sel = st.multiselect("Parceiro", parceiros, default=parceiros)
+    produtos = sorted(df['Produto'].dropna().unique())
+    produto_sel = st.multiselect("Produto", produtos, default=produtos)
+    vendedores = sorted(df['Vendedor'].dropna().unique())
+    vendedor_sel = st.multiselect("Vendedor", vendedores, default=vendedores)
+
+# Aplicar filtros
+df_filt = df[
+    df['Data'].isin(data_sel) &
+    df['Regiao'].isin(regiao_sel) &
+    df['UF'].isin(uf_sel) &
+    df['Parceiro CNPJ'].isin(parceiro_sel) &
+    df['Produto'].isin(produto_sel) &
+    df['Vendedor'].isin(vendedor_sel)
+]
+
+# KPI
+col1, col2, col3 = st.columns(3)
+col1.metric("Total Vendido (R$)", f"R$ {df_filt['Total Geral'].sum():,.2f}")
+col2.metric("Total de Itens", int(df_filt['Total Und'].sum()))
+col3.metric("Clientes Atendidos", df_filt['Parceiro CNPJ'].nunique())
+
+st.markdown("---")
+
+# Gráficos
+import plotly.express as px
+
+# Vendas por data
+fig1 = px.bar(df_filt.groupby('Data')['Total Geral'].sum().reset_index(),
+              x='Data', y='Total Geral', title='Evolução das Vendas')
+st.plotly_chart(fig1, use_container_width=True)
+
+# Vendas por região
+fig2 = px.bar(df_filt.groupby('Regiao')['Total Geral'].sum().reset_index(),
+              x='Regiao', y='Total Geral', title='Vendas por Região')
+st.plotly_chart(fig2, use_container_width=True)
+
+# Top produtos
+top_prod = df_filt.groupby('Produto')['Total Geral'].sum().reset_index().sort_values(by='Total Geral', ascending=False).head(5)
+fig3 = px.bar(top_prod, x='Produto', y='Total Geral', title='Top 5 Produtos')
+st.plotly_chart(fig3, use_container_width=True)
+
+# Top clientes
+top_cli = df_filt.groupby('Parceiro CNPJ')['Total Geral'].sum().reset_index().sort_values(by='Total Geral', ascending=False).head(5)
+fig4 = px.bar(top_cli, x='Parceiro CNPJ', y='Total Geral', title='Top 5 Clientes')
+st.plotly_chart(fig4, use_container_width=True)
+
+# Top vendedores
+top_vend = df_filt.groupby('Vendedor')['Total Geral'].sum().reset_index().sort_values(by='Total Geral', ascending=False).head(5)
+fig5 = px.bar(top_vend, x='Vendedor', y='Total Geral', title='Top 5 Vendedores')
+st.plotly_chart(fig5, use_container_width=True)
+
+st.markdown("---")
+
+st.subheader("Tabela Detalhada dos Dados Filtrados")
+st.dataframe(df_filt)
+
+# Botão de download do relatório filtrado
+def to_excel(df):
+    output = io.BytesIO()
+    with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
+        df.to_excel(writer, index=False)
+    return output.getvalue()
+
+st.download_button("Exportar tabela filtrada para Excel", data=to_excel(df_filt), file_name="dados_filtrados.xlsx")
+
